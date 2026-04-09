@@ -1,5 +1,7 @@
 from src.config.config import API_TOKEN
 
+# Pre-encode once at import time so we don't re-encode on every request.
+# Comparing bytes-to-bytes also avoids the gotcha where `b"123" != 123`.
 EXPECTED_TOKEN = API_TOKEN.encode() if API_TOKEN else None
 HEADER_NAME = b"x-api-token"
 
@@ -11,12 +13,19 @@ class TokenAuthMiddleware:
     so it adds essentially zero overhead to upload/download streaming.
     """
 
+    # Paths that should not require an API token (e.g. monitoring probes).
+    EXEMPT_PATHS = frozenset({"/health", "/docs", "/openapi.json", "/redoc"})
+
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
         # Only guard HTTP requests; let websockets and lifespan events through.
         if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        if scope["path"] in self.EXEMPT_PATHS:
             await self.app(scope, receive, send)
             return
 
